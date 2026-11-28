@@ -1,0 +1,134 @@
+\documentclass[stu, 12pt, floatsintext]{apa7}
+
+\usepackage[T1]{fontenc}
+
+
+\title{Data Mining Assignment}
+
+\author{Efe Aksahin, Aladin Ameziane, Tomasz Baczkun}
+
+\date{\today}
+
+
+
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+
+This report aims to detail the algorithm used to find similar users within the Netflix dataset of 103{,}703 users, 17{,}770
+movies and 65{,}225{,}506 ratings. The algorithm utilizes locality sensitive hashing, to a signature matrix created by minhashing, and finds similar
+users with Jaccard similarity. The critical decisions made during the implementation of said algorithm, such as finalizing hyperparameters,
+adjustments to code efficiency, and post-processing decisions will be explained and discussed.
+
+\section{Methodology}
+
+
+    \subsection{Data structures}
+
+    When loading the data we extracted the users and the movies from the dataset, as we are not interested in ratings, but only \textbf{if}
+    they rated a movie. For the data structure, we used \texttt{csc\_matrix} from \texttt{scipy.sparse} package. The class \texttt{csc\_matrix} saves the data with 3 different components: \texttt{data}, \texttt{indices}, \texttt{indptr}.
+    In this case, since our data only consists of individuals that actually rated movies, and since we are interested in only the Jaccard similarity,
+    we used \texttt{numpy.ones} to save the data as as many ones as the ratings in the dataset, and used these as the \texttt{data}, that \texttt{csc\_matrix}
+    needs. We used \texttt{csc\_matrix} instead of \texttt{csr\_matrix} since we wanted to have users in the columns, and movies as rows in our matrix.
+    If we call the object created by the \texttt{csc\_matrix} \texttt{M}, the object \texttt{M} has three main components:
+
+    \begin{enumerate}
+        \item   \texttt{data} stored in our \texttt{csc\_matrix} is a vector of ones, with length of how many total ratings there are (65{,}225{,}506). 
+                Can be extracted with \texttt{M.data}.
+        \item   \texttt{indices} is also a vector with length of how many total ratings there are (65{,}225{,}506), and it stores the row index,
+                in our case the movie, of every rating. These are stored column by column, meaning that first all the movies rated by the first user
+                are stored, then all the movies rated by the second user, and so on. We also called \texttt{M.sort\_indices()}, which turned out
+                to be redundant in our case as they were already sorted by the inital class. Can be extracted with \texttt{M.indices}.
+        \item   \texttt{indptr} is a vector with length of the number of users plus one (103{,}704), and it shows where the movies of each user
+                start and end in \texttt{indices}. Thus, the movies rated by user $u$ can be found with \texttt{M.indices[M.indptr[u]:M.indptr[u+1]]},
+                without having to search through the whole dataset. Can be extracted with \texttt{M.indptr}. 
+    \end{enumerate}
+    
+  
+    The assignment suggested four types of sparse matrices from \texttt{scipy.sparse}: \texttt{coo\_matrix}, \texttt{csc\_matrix},
+    \texttt{csr\_matrix} and \texttt{lil\_matrix}. We chose \texttt{csc\_matrix} mainly because of the \texttt{indptr} component explained above.
+    Both the minhashing and the exact Jaccard similarity need the movies of one user at a time, and in \texttt{csc\_matrix} these are already
+    stored together as one block in \texttt{indices}. This also allowed us to compute the signatures without permuting the matrix itself:
+    we apply the permutation directly to \texttt{M.indices}, and take the minimum of every user's block.
+
+    We also looked into \texttt{coo\_matrix} as an option, but only stores the (row, column, value) triplets of every rating without grouping them, so finding the movies of one user
+    would mean searching through all 65{,}225{,}506 ratings every time. The advantage of \texttt{csc\_matrix} (and also \texttt{csr\_matrix}) was mainly how optimized in terms of memory 
+    it was, and additionally how well the \texttt{indptr} fitting to the specific tasks of minhashing and the creation of the signature matrix.
+
+    \subsection{Minhashing}
+
+    To calculate the minhash table, we permuted the a vector with length equal to the number of movies in the dataset, which we used to indice with
+    \texttt{M.indices} to get a new vector of mixed movie indices. Then, we looked for the first movie they rated within the mixed array of movies
+    using \texttt{np.minimum.reduceat}. This function is able to find the minimum number within a range of indices in a vector. Before coming across this function
+    we tried to approach this with a for loop, 
+
+    \subsection{Signature Length and LSH Parameters}
+
+
+    Choosing the signature length (h) is important because it determines the number of times permutations is applied.
+    A longer signature length can capture more information, covering larger range of possible combinations, but it 
+    also increases the computational cost. On the other hand, a shorter signature length may lead to a loss of 
+    information and lower accuracy in identifying potential pairs at the cost of higher efficiency. Given the assignment's
+    time constraints and the purpose of identifying as many true pairs as possible, we have settled on a signature 
+    length of 120. Signature length of 120 (h = 120), located approximately in the middle of the range suggested in 
+    the instructions (80 to 150), provides optimal balance between accuracy and efficiency.
+
+    Regarding the choice of the number of rows (r) and the number of bands (b), we have tested several different
+    combinations in order to find the optimal values indicated by the number of exisiting pairs documented in
+    the instructions. In line with the expectations, we found that increasing the number of rows per band generally
+    leads to the final list of accepted pairs being more restrictive, while the opposite is true for increasing the
+    number of bands. After testing several combinations, we have found that using 20 rows and 6 bands provides the 
+    most optimal results with regards to the true number of existing pairs. Details on the number of existing pairs 
+    can be found in the results section of this report.
+
+    In summary, we have chosen the following parameters for our LSH implementation:
+    \begin{itemize}
+        \item Signature length (h): 120
+        \item Number of rows (r): 20
+        \item Number of bands (b): 6
+    \end{itemize}
+
+    \subsection{Post-Processing}
+
+
+    Several post-processing steps were taken.
+
+    First of all, we had to make choices regarding selection of buckets for testing.
+    Buckets were selected based on the number of users in each bucket. Namely, we have only
+    selected buckets that contained at least 2 users, and at most 10000 users. The lower
+    limit was set to 2 in order to avoid testing buckets that were too small - with a 
+    single user, most attractive comparison we could make would be with itself, and we did
+    not find that particularily useful. The upper limit was set to 10000 in order to avoid
+    testing buckets that were too large (and thus would be computationally expensive to 
+    test). We realize that upper bond of 10000 is relatively high, however given the 
+    efficient computation time of our implementation, the benefit of testing larger array
+    of potential pairs outweighed the cost of decreased efficiency.
+
+\section{Results}
+
+    First we looked at the influence of each parameter on the number of pairs found within our dataset
+    and below we report our findings where for each parameter we use the same seed of 34:
+     \begin{itemize}
+        \item Number of pairs found by setup (h = 80, r = 4, b = 20): 263
+        \item Number of pairs found by seed 1: 472
+        \item Number of pairs found by seed 2: 333
+        \item Number of pairs found by seed 3: 435
+        \item Number of pairs found by seed 4: 406     
+    \end{itemize}  
+
+
+    We then run our analysis across 5 different seeds and here we start by reporting the number of pairs found by each seed
+    for our initial setup of parameters (h = 120, r = 20, b = 6):
+     \begin{itemize}
+        \item Number of pairs found by seed 0: 263
+        \item Number of pairs found by seed 1: 472
+        \item Number of pairs found by seed 2: 333
+        \item Number of pairs found by seed 3: 435
+        \item Number of pairs found by seed 4: 406     
+    \end{itemize}
+
+
+\end{document}
